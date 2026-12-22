@@ -5,7 +5,18 @@ import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const isTurso = Boolean(process.env.TURSO_DATABASE_URL);
+
+function cleanEnvValue(val) {
+  if (!val) return '';
+  return String(val).trim().replace(/^['"]+|['"]+$/g, '');
+}
+
+const rawTursoUrl = cleanEnvValue(process.env.TURSO_DATABASE_URL);
+const tursoUrl = rawTursoUrl.startsWith('libsql://')
+  ? rawTursoUrl.replace(/^libsql:\/\//, 'https://')
+  : rawTursoUrl;
+const tursoAuthToken = cleanEnvValue(process.env.TURSO_AUTH_TOKEN);
+const isTurso = Boolean(tursoUrl);
 
 let localDb = null;
 let tursoClient = null;
@@ -15,8 +26,8 @@ async function getBackend() {
   if (isTurso) {
     if (!tursoClient) {
       tursoClient = createClient({
-        url: process.env.TURSO_DATABASE_URL,
-        authToken: process.env.TURSO_AUTH_TOKEN || undefined,
+        url: tursoUrl,
+        authToken: tursoAuthToken || undefined,
       });
     }
     return { type: 'turso', client: tursoClient };
@@ -88,7 +99,13 @@ function makeTxWrapper(backend) {
       };
     },
     async exec(sql) {
-      await tx.executeMultiple(sql);
+      const statements = sql
+        .split(';')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      for (const stmt of statements) {
+        await tx.execute(stmt);
+      }
     },
   };
 }
@@ -134,7 +151,14 @@ export const db = {
       b.client.exec(sql);
       return;
     }
-    await b.client.executeMultiple(sql);
+    // Split multi-statement SQL into individual execute calls for Turso HTTP compatibility
+    const statements = sql
+      .split(';')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    for (const stmt of statements) {
+      await b.client.execute(stmt);
+    }
   },
 
   async transaction(fn) {
@@ -337,13 +361,20 @@ export async function initDatabase() {
       );
     `);
 
-    const cols = await db.all('PRAGMA table_info(sale_items)');
-    if (!cols.some((c) => c.name === 'cost_price_paise')) {
-      await db.exec('ALTER TABLE sale_items ADD COLUMN cost_price_paise INTEGER NOT NULL DEFAULT 0;');
+    try {
+      const cols = await db.all('PRAGMA table_info(sale_items)');
+      if (!cols.some((c) => c.name === 'cost_price_paise')) {
+        await db.run('ALTER TABLE sale_items ADD COLUMN cost_price_paise INTEGER NOT NULL DEFAULT 0');
+      }
+    } catch {
+      // Ignore if column already exists or PRAGMA unsupported
     }
 
     await seedFreshShopDefaults();
-  })();
+  })().catch((err) => {
+    initPromise = null;
+    throw err;
+  });
 
   return initPromise;
 }

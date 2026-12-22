@@ -20,6 +20,36 @@ const PORT = process.env.PORT || 4000;
 app.use(cors());
 app.use(express.json({ limit: '2mb' }));
 
+app.get('/api/v1/health', async (_req, res) => {
+  let dbStatus = 'ok';
+  let dbError = null;
+  try {
+    await initDatabase();
+  } catch (err) {
+    dbStatus = 'error';
+    dbError = err.message || String(err);
+  }
+  const rawUrl = (process.env.TURSO_DATABASE_URL || '').trim().replace(/^['"]+|['"]+$/g, '');
+  let tursoHost = null;
+  if (rawUrl) {
+    try {
+      tursoHost = new URL(rawUrl.replace(/^libsql:\/\//, 'https://')).host;
+    } catch {
+      tursoHost = 'invalid-url-format';
+    }
+  }
+  res.json({
+    status: dbStatus === 'ok' ? 'ok' : 'error',
+    service: 'SmartPrint API',
+    version: '1.0.0',
+    storage: process.env.TURSO_DATABASE_URL ? 'turso' : 'local-sqlite',
+    tursoHost,
+    hasAuthToken: Boolean(process.env.TURSO_AUTH_TOKEN),
+    uploads: process.env.BLOB_READ_WRITE_TOKEN ? 'vercel-blob' : 'local-disk',
+    dbError,
+  });
+});
+
 // Ensure database schema & defaults are initialized (cached promise)
 app.use('/api', async (_req, _res, next) => {
   try {
@@ -28,16 +58,6 @@ app.use('/api', async (_req, _res, next) => {
   } catch (err) {
     next(err);
   }
-});
-
-app.get('/api/v1/health', (_req, res) => {
-  res.json({
-    status: 'ok',
-    service: 'SmartPrint API',
-    version: '1.0.0',
-    storage: process.env.TURSO_DATABASE_URL ? 'turso' : 'local-sqlite',
-    uploads: process.env.BLOB_READ_WRITE_TOKEN ? 'vercel-blob' : 'local-disk',
-  });
 });
 
 app.use('/api/v1', authRoutes);
