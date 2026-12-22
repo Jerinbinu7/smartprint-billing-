@@ -156,7 +156,13 @@ export default function StudentPrintPortal({ onBackToShop }) {
         method: 'POST',
         body: formData,
       });
-      const data = await res.json();
+      const text = await res.text();
+      let data = {};
+      try {
+        data = JSON.parse(text);
+      } catch {
+        throw new Error(text || `Upload failed (${res.status})`);
+      }
       if (!res.ok) throw new Error(data.error || 'Upload failed');
       setUploadedFile(data);
       setPageCount(data.detected_pages || 1);

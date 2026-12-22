@@ -23,6 +23,9 @@ async function getBackend() {
   }
 
   if (!localDb) {
+    if (process.env.VERCEL) {
+      throw new Error('TURSO_DATABASE_URL is not configured in Vercel Environment Variables.');
+    }
     const { DatabaseSync } = await import('node:sqlite');
     const dataDir = path.join(__dirname, '..', 'data');
     if (!fs.existsSync(dataDir)) {

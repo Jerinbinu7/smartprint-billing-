@@ -14,9 +14,12 @@ const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).cat
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const useVercelBlob = Boolean(process.env.BLOB_READ_WRITE_TOKEN);
-const uploadsDir = path.join(__dirname, '..', '..', 'data', 'uploads');
+const isVercel = Boolean(process.env.VERCEL);
+const uploadsDir = isVercel
+  ? path.join('/tmp', 'smartprint-uploads')
+  : path.join(__dirname, '..', '..', 'data', 'uploads');
 
-if (!useVercelBlob && !fs.existsSync(uploadsDir)) {
+if (!useVercelBlob && !isVercel && !fs.existsSync(uploadsDir)) {
   fs.mkdirSync(uploadsDir, { recursive: true });
 }
 
@@ -25,7 +28,7 @@ const ALLOWED_EXTENSIONS = new Set([
   '.txt', '.png', '.jpg', '.jpeg', '.webp',
 ]);
 
-const storage = useVercelBlob
+const storage = useVercelBlob || isVercel
   ? multer.memoryStorage()
   : multer.diskStorage({
       destination: (_req, _file, cb) => cb(null, uploadsDir),
@@ -164,6 +167,11 @@ router.post('/public/upload-inspect', (req, res) => {
       const detectedPages = ext === '.pdf' ? detectPdfPagesFromBuffer(buf) : 1;
 
       let storedFilename = req.file.filename;
+      if (isVercel && !useVercelBlob) {
+        return res.status(500).json({
+          error: 'BLOB_READ_WRITE_TOKEN is missing on Vercel. Connect your Public Blob store to this project and redeploy.',
+        });
+      }
       if (useVercelBlob) {
         const safeExt = ALLOWED_EXTENSIONS.has(ext) ? ext : '.bin';
         const blobName = `print-orders/print-${Date.now()}-${Math.round(Math.random() * 1e6)}${safeExt}`;
