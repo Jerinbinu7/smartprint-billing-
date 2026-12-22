@@ -4,9 +4,10 @@ import { db } from '../db.js';
 import { authenticate, requireRole } from '../middleware/auth.js';
 
 const router = Router();
+const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
-router.get('/inventory', authenticate, (req, res) => {
-  const products = db.prepare(`
+router.get('/inventory', authenticate, wrap(async (_req, res) => {
+  const products = await db.all(`
     SELECT p.*, c.name AS category_name, s.name AS supplier_name,
       (p.current_stock * p.purchase_price_paise) AS stock_cost_value_paise,
       (p.current_stock * p.selling_price_paise) AS stock_retail_value_paise
@@ -15,7 +16,7 @@ router.get('/inventory', authenticate, (req, res) => {
     LEFT JOIN suppliers s ON p.supplier_id = s.id
     WHERE p.is_active = 1
     ORDER BY (p.current_stock <= p.minimum_stock) DESC, p.name ASC
-  `).all();
+  `);
 
   const summary = products.reduce(
     (acc, p) => {
@@ -30,35 +31,36 @@ router.get('/inventory', authenticate, (req, res) => {
   );
 
   return res.json({ products, summary });
-});
+}));
 
-router.get('/inventory/low-stock', authenticate, (req, res) => {
-  const products = db.prepare(`
+router.get('/inventory/low-stock', authenticate, wrap(async (_req, res) => {
+  const products = await db.all(`
     SELECT p.*, c.name AS category_name, s.name AS supplier_name
     FROM products p
     LEFT JOIN categories c ON p.category_id = c.id
     LEFT JOIN suppliers s ON p.supplier_id = s.id
     WHERE p.is_active = 1 AND p.current_stock <= p.minimum_stock
     ORDER BY p.current_stock ASC
-  `).all();
+  `);
   return res.json({ products });
-});
+}));
 
-router.get('/inventory/history', authenticate, (req, res) => {
+router.get('/inventory/history', authenticate, wrap(async (req, res) => {
   const { product_id, limit = 100 } = req.query;
   const where = product_id ? 'WHERE sm.product_id = ?' : '';
   const params = product_id ? [Number(product_id), Number(limit)] : [Number(limit)];
-  const movements = db.prepare(`
-    SELECT sm.*, p.name AS product_name, p.sku, u.name AS user_name
-    FROM stock_movements sm
-    JOIN products p ON sm.product_id = p.id
-    LEFT JOIN users u ON sm.created_by = u.id
-    ${where}
-    ORDER BY sm.id DESC
-    LIMIT ?
-  `).all(...params);
+  const movements = await db.all(
+    `SELECT sm.*, p.name AS product_name, p.sku, u.name AS user_name
+     FROM stock_movements sm
+     JOIN products p ON sm.product_id = p.id
+     LEFT JOIN users u ON sm.created_by = u.id
+     ${where}
+     ORDER BY sm.id DESC
+     LIMIT ?`,
+    ...params
+  );
   return res.json({ movements });
-});
+}));
 
 const adjustmentSchema = z.object({
   product_id: z.number().int().positive(),
@@ -67,34 +69,36 @@ const adjustmentSchema = z.object({
   note: z.string().optional().default(''),
 });
 
-router.post('/inventory/adjustment', authenticate, requireRole('owner', 'manager'), (req, res) => {
+router.post('/inventory/adjustment', authenticate, requireRole('owner', 'manager'), wrap(async (req, res) => {
   const parsed = adjustmentSchema.safeParse(req.body);
   if (!parsed.success) {
     return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid adjustment data' });
   }
   const { product_id, adjustment_type, quantity, note } = parsed.data;
-  const product = db.prepare('SELECT * FROM products WHERE id = ?').get(product_id);
+  const product = await db.get('SELECT * FROM products WHERE id = ?', product_id);
   if (!product) return res.status(404).json({ error: 'Product not found' });
 
   const prev = product.current_stock;
   const delta = adjustment_type === 'adjustment_add' ? quantity : -quantity;
   const next = Math.max(0, prev + delta);
 
-  db.exec('BEGIN');
-  try {
-    db.prepare("UPDATE products SET current_stock = ?, updated_at = datetime('now', 'localtime') WHERE id = ?").run(next, product_id);
-    db.prepare(`
-      INSERT INTO stock_movements (product_id, movement_type, quantity, reference_type, reference_id, previous_stock, new_stock, note, created_by)
-      VALUES (?, ?, ?, 'manual_adjustment', NULL, ?, ?, ?, ?)
-    `).run(product_id, adjustment_type, quantity, prev, next, note.trim(), req.user.id);
-    db.exec('COMMIT');
-  } catch (err) {
-    db.exec('ROLLBACK');
-    throw err;
-  }
+  await db.transaction(async (tx) => {
+    await tx.run("UPDATE products SET current_stock = ?, updated_at = datetime('now', 'localtime') WHERE id = ?", next, product_id);
+    await tx.run(
+      `INSERT INTO stock_movements (product_id, movement_type, quantity, reference_type, reference_id, previous_stock, new_stock, note, created_by)
+       VALUES (?, ?, ?, 'manual_adjustment', NULL, ?, ?, ?, ?)`,
+      product_id,
+      adjustment_type,
+      quantity,
+      prev,
+      next,
+      note.trim(),
+      req.user.id
+    );
+  });
 
   return res.json({ product_id, previous_stock: prev, new_stock: next });
-});
+}));
 
 const purchaseSchema = z.object({
   supplier_id: z.number().int().positive().nullable().optional(),
@@ -111,7 +115,7 @@ const purchaseSchema = z.object({
   ).min(1),
 });
 
-router.post('/inventory/purchase', authenticate, requireRole('owner', 'manager'), (req, res) => {
+router.post('/inventory/purchase', authenticate, requireRole('owner', 'manager'), wrap(async (req, res) => {
   const parsed = purchaseSchema.safeParse(req.body);
   if (!parsed.success) {
     return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid purchase data' });
@@ -119,57 +123,78 @@ router.post('/inventory/purchase', authenticate, requireRole('owner', 'manager')
   const { supplier_id, invoice_ref, payment_method, notes, record_expense, items } = parsed.data;
   const totalPaise = items.reduce((sum, item) => sum + item.quantity * item.unit_cost_paise, 0);
 
-  db.exec('BEGIN');
   try {
-    const purchaseInfo = db.prepare(`
-      INSERT INTO purchases (supplier_id, invoice_ref, total_paise, payment_method, notes, created_by)
-      VALUES (?, ?, ?, ?, ?, ?)
-    `).run(supplier_id ?? null, invoice_ref.trim(), totalPaise, payment_method, notes.trim(), req.user.id);
-
-    const purchaseId = purchaseInfo.lastInsertRowid;
-
-    for (const item of items) {
-      const product = db.prepare('SELECT * FROM products WHERE id = ?').get(item.product_id);
-      if (!product) {
-        throw new Error(`Product ${item.product_id} not found`);
-      }
-      const lineTotal = item.quantity * item.unit_cost_paise;
-      db.prepare(`
-        INSERT INTO purchase_items (purchase_id, product_id, quantity, unit_cost_paise, total_paise)
-        VALUES (?, ?, ?, ?, ?)
-      `).run(purchaseId, item.product_id, item.quantity, item.unit_cost_paise, lineTotal);
-
-      const prevStock = product.current_stock;
-      const newStock = prevStock + item.quantity;
-      db.prepare(`
-        UPDATE products SET current_stock = ?, purchase_price_paise = ?, updated_at = datetime('now', 'localtime') WHERE id = ?
-      `).run(newStock, item.unit_cost_paise, item.product_id);
-
-      db.prepare(`
-        INSERT INTO stock_movements (product_id, movement_type, quantity, reference_type, reference_id, previous_stock, new_stock, note, created_by)
-        VALUES (?, 'purchase', ?, 'purchase', ?, ?, ?, ?, ?)
-      `).run(item.product_id, item.quantity, purchaseId, prevStock, newStock, invoice_ref ? `Purchase #${invoice_ref}` : `Purchase #${purchaseId}`, req.user.id);
-    }
-
-    if (record_expense && totalPaise > 0) {
-      db.prepare(`
-        INSERT INTO expenses (category, title, amount_paise, payment_method, notes, created_by)
-        VALUES ('purchase', ?, ?, ?, ?, ?)
-      `).run(
-        invoice_ref ? `Stock Purchase (${invoice_ref})` : `Stock Purchase #${purchaseId}`,
+    const purchaseId = await db.transaction(async (tx) => {
+      const purchaseInfo = await tx.run(
+        `INSERT INTO purchases (supplier_id, invoice_ref, total_paise, payment_method, notes, created_by)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+        supplier_id ?? null,
+        invoice_ref.trim(),
         totalPaise,
         payment_method,
         notes.trim(),
         req.user.id
       );
-    }
 
-    db.exec('COMMIT');
+      const pId = purchaseInfo.lastInsertRowid;
+
+      for (const item of items) {
+        const product = await tx.get('SELECT * FROM products WHERE id = ?', item.product_id);
+        if (!product) {
+          throw new Error(`Product ${item.product_id} not found`);
+        }
+        const lineTotal = item.quantity * item.unit_cost_paise;
+        await tx.run(
+          `INSERT INTO purchase_items (purchase_id, product_id, quantity, unit_cost_paise, total_paise)
+           VALUES (?, ?, ?, ?, ?)`,
+          pId,
+          item.product_id,
+          item.quantity,
+          item.unit_cost_paise,
+          lineTotal
+        );
+
+        const prevStock = product.current_stock;
+        const newStock = prevStock + item.quantity;
+        await tx.run(
+          "UPDATE products SET current_stock = ?, purchase_price_paise = ?, updated_at = datetime('now', 'localtime') WHERE id = ?",
+          newStock,
+          item.unit_cost_paise,
+          item.product_id
+        );
+
+        await tx.run(
+          `INSERT INTO stock_movements (product_id, movement_type, quantity, reference_type, reference_id, previous_stock, new_stock, note, created_by)
+           VALUES (?, 'purchase', ?, 'purchase', ?, ?, ?, ?, ?)`,
+          item.product_id,
+          item.quantity,
+          pId,
+          prevStock,
+          newStock,
+          invoice_ref ? `Purchase #${invoice_ref}` : `Purchase #${pId}`,
+          req.user.id
+        );
+      }
+
+      if (record_expense && totalPaise > 0) {
+        await tx.run(
+          `INSERT INTO expenses (category, title, amount_paise, payment_method, notes, created_by)
+           VALUES ('purchase', ?, ?, ?, ?, ?)`,
+          invoice_ref ? `Stock Purchase (${invoice_ref})` : `Stock Purchase #${pId}`,
+          totalPaise,
+          payment_method,
+          notes.trim(),
+          req.user.id
+        );
+      }
+
+      return pId;
+    });
+
     return res.status(201).json({ purchase_id: purchaseId, total_paise: totalPaise });
   } catch (err) {
-    db.exec('ROLLBACK');
     return res.status(400).json({ error: err.message });
   }
-});
+}));
 
 export default router;

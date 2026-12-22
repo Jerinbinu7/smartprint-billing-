@@ -9,6 +9,8 @@ export default function SettingsPage({ user, onSettingsUpdated }) {
     shop_phone: '',
     shop_gstin: '',
     receipt_footer: '',
+    shop_upi_id: '',
+    shop_upi_name: '',
   });
   const [services, setServices] = useState([]);
   const [users, setUsers] = useState([]);
@@ -86,6 +88,18 @@ export default function SettingsPage({ user, onSettingsUpdated }) {
     loadAll();
   }
 
+  async function handleResetAllData() {
+    if (
+      !confirm(
+        'WARNING: This will permanently delete all products, sales/invoices, purchases, expenses, and stock history to prepare for a new shop. Continue?'
+      )
+    ) {
+      return;
+    }
+    await apiFetch('/settings/reset-data', { method: 'POST' });
+    setSavedMsg('All shop transaction and product data has been reset!');
+  }
+
   return (
     <div className="space-y-6">
       <div>
@@ -144,6 +158,28 @@ export default function SettingsPage({ user, onSettingsUpdated }) {
               onChange={(e) => setSettings({ ...settings, receipt_footer: e.target.value })}
               className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm"
             />
+          </div>
+          <div className="grid grid-cols-2 gap-3 pt-2 border-t border-slate-100">
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Shop UPI ID (for Student QR Pay)</label>
+              <input
+                type="text"
+                value={settings.shop_upi_id}
+                onChange={(e) => setSettings({ ...settings, shop_upi_id: e.target.value })}
+                placeholder="e.g. smartprint@upi"
+                className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">UPI Display Name</label>
+              <input
+                type="text"
+                value={settings.shop_upi_name}
+                onChange={(e) => setSettings({ ...settings, shop_upi_name: e.target.value })}
+                placeholder="e.g. SmartPrint Shop"
+                className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm"
+              />
+            </div>
           </div>
           {isOwner && (
             <button
@@ -261,6 +297,24 @@ export default function SettingsPage({ user, onSettingsUpdated }) {
               Add Staff
             </button>
           </form>
+        </div>
+      )}
+
+      {isOwner && (
+        <div className="bg-rose-50/70 p-6 rounded-2xl border border-rose-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div>
+            <h2 className="font-bold text-rose-900 text-sm">Reset Shop Data (New Shop Setup)</h2>
+            <p className="text-xs text-rose-700 mt-0.5">
+              Clears all products, sales, invoices, purchases, expenses, and stock logs while keeping your shop settings & printing price list.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={handleResetAllData}
+            className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-semibold shrink-0 cursor-pointer"
+          >
+            Reset All Data
+          </button>
         </div>
       )}
     </div>

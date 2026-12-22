@@ -15,15 +15,20 @@ export default function ExpensesReportsPage({ user, initialTab = 'expenses' }) {
   const [tab, setTab] = useState(initialTab);
   const [expenses, setExpenses] = useState([]);
   const [report, setReport] = useState(null);
-  const [fromDate, setFromDate] = useState('');
-  const [toDate, setToDate] = useState('');
+
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const monthStartStr = new Date(new Date().getFullYear(), new Date().getMonth(), 1)
+    .toISOString()
+    .slice(0, 10);
+  const [fromDate, setFromDate] = useState(monthStartStr);
+  const [toDate, setToDate] = useState(todayStr);
 
   // Expense form
   const [category, setCategory] = useState('operating');
   const [title, setTitle] = useState('');
   const [amount, setAmount] = useState('');
   const [paymentMethod, setPaymentMethod] = useState('cash');
-  const [expenseDate, setExpenseDate] = useState(new Date().toISOString().slice(0, 10));
+  const [expenseDate, setExpenseDate] = useState(todayStr);
 
   const canManage = user.role === 'owner' || user.role === 'manager';
 
@@ -34,10 +39,8 @@ export default function ExpensesReportsPage({ user, initialTab = 'expenses' }) {
 
   async function loadReport() {
     const params = new URLSearchParams();
-    if (fromDate && toDate) {
-      params.set('from', fromDate);
-      params.set('to', toDate);
-    }
+    if (fromDate) params.set('from', fromDate);
+    if (toDate) params.set('to', toDate);
     const res = await apiFetch(`/reports/sales?${params.toString()}`);
     setReport(res);
   }
@@ -78,26 +81,67 @@ export default function ExpensesReportsPage({ user, initialTab = 'expenses' }) {
 
   function exportCsv() {
     if (!report) return;
+    const fmt = (paise) => ((Number(paise) || 0) / 100).toFixed(2);
     const rows = [
-      ['Date', 'Bills', 'Revenue (INR)'],
-      ...report.daily.map((d) => [d.date, d.bills, (d.revenue_paise / 100).toFixed(2)]),
+      ['SmartPrint Sales & Profit Report', `${report.range.fromDate} to ${report.range.toDate}`],
+      [],
+      ['SUMMARY'],
+      ['Total Bills', report.summary.bills],
+      ['Total Sales (INR)', fmt(report.summary.revenue_paise)],
+      ['Product Cost / COGS (INR)', fmt(report.summary.cogs_paise)],
+      ['Gross Profit (INR)', fmt(report.summary.gross_profit_paise)],
+      ['Operating Expenses (INR)', fmt(report.summary.operating_expenses_paise)],
+      ['Net Profit (INR)', fmt(report.summary.net_profit_paise)],
+      [],
+      ['DAILY BREAKDOWN'],
+      ['Date', 'Bills', 'Sales (INR)', 'COGS (INR)', 'Gross Profit (INR)', 'Operating Expenses (INR)', 'Net Profit (INR)'],
+      ...report.daily.map((d) => [
+        d.date,
+        d.bills,
+        fmt(d.revenue_paise),
+        fmt(d.cogs_paise),
+        fmt(d.gross_profit_paise),
+        fmt(d.operating_expenses_paise),
+        fmt(d.net_profit_paise),
+      ]),
+      [],
+      ['PRODUCT SALES & PROFIT'],
+      ['Product', 'Qty Sold', 'Revenue (INR)', 'COGS (INR)', 'Profit (INR)'],
+      ...report.byProduct.map((p) => [
+        `"${p.item_name.replace(/"/g, '""')}"`,
+        p.total_qty,
+        fmt(p.revenue_paise),
+        fmt(p.cogs_paise),
+        fmt(p.profit_paise),
+      ]),
+      [],
+      ['PRINTING & SERVICES REVENUE'],
+      ['Service', 'Qty', 'Revenue (INR)'],
+      ...report.byService.map((s) => [
+        `"${s.item_name.replace(/"/g, '""')}"`,
+        s.total_qty,
+        fmt(s.revenue_paise),
+      ]),
     ];
+
     const csv = rows.map((r) => r.join(',')).join('\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `smartprint-sales-report-${report.range.fromDate}-to-${report.range.toDate}.csv`;
+    a.download = `smartprint-report-${report.range.fromDate}-till-${report.range.toDate}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   }
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 no-print">
         <div>
-          <h1 className="text-2xl font-bold text-slate-900">Expenses & Financial Reports</h1>
-          <p className="text-sm text-slate-500">Track shop expenses, product/service revenue, and profit</p>
+          <h1 className="text-2xl font-bold text-slate-900">Expenses, Profit & Reports</h1>
+          <p className="text-sm text-slate-500">
+            Track daily sales, COGS, net profit, and export reports till any date
+          </p>
         </div>
         <div className="flex gap-2">
           <button
@@ -114,7 +158,7 @@ export default function ExpensesReportsPage({ user, initialTab = 'expenses' }) {
               tab === 'reports' ? 'bg-slate-900 text-white' : 'bg-white border border-slate-200 text-slate-700'
             }`}
           >
-            Sales & Profit Reports
+            Profit & Sales Reports
           </button>
         </div>
       </div>
@@ -248,10 +292,11 @@ export default function ExpensesReportsPage({ user, initialTab = 'expenses' }) {
         </div>
       ) : (
         <div className="space-y-5">
+          {/* Date Range Filter & Export */}
           <div className="bg-white p-4 rounded-2xl border border-slate-200 flex flex-wrap items-center justify-between gap-3 no-print">
             <div className="flex flex-wrap items-center gap-3">
               <label className="text-xs font-medium text-slate-600">
-                From:
+                From Date:
                 <input
                   type="date"
                   value={fromDate}
@@ -260,7 +305,7 @@ export default function ExpensesReportsPage({ user, initialTab = 'expenses' }) {
                 />
               </label>
               <label className="text-xs font-medium text-slate-600">
-                To:
+                Till Date:
                 <input
                   type="date"
                   value={toDate}
@@ -268,18 +313,28 @@ export default function ExpensesReportsPage({ user, initialTab = 'expenses' }) {
                   className="ml-2 px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs"
                 />
               </label>
+              <button
+                type="button"
+                onClick={() => {
+                  setFromDate(todayStr);
+                  setToDate(todayStr);
+                }}
+                className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-medium text-slate-700 cursor-pointer"
+              >
+                Today Only
+              </button>
             </div>
             <div className="flex gap-2">
               <button
                 onClick={exportCsv}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5" />
-                Export CSV
+                Export CSV (Till {toDate || todayStr})
               </button>
               <button
                 onClick={() => window.print()}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 cursor-pointer"
               >
                 <Printer className="w-3.5 h-3.5" />
                 Print / PDF
@@ -288,75 +343,111 @@ export default function ExpensesReportsPage({ user, initialTab = 'expenses' }) {
           </div>
 
           {report && (
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-              {/* Service Revenue */}
-              <div className="bg-white rounded-2xl border border-slate-200 p-5">
-                <h3 className="font-bold text-slate-900 text-sm mb-3">Service-wise Revenue</h3>
-                {report.byService.length === 0 ? (
-                  <p className="text-xs text-slate-500">No service sales in this period.</p>
-                ) : (
-                  <div className="space-y-2">
-                    {report.byService.map((s) => (
-                      <div key={s.item_name} className="flex justify-between text-xs py-1.5 border-b border-slate-100">
-                        <span className="font-medium text-slate-800">{s.item_name} ({s.total_qty})</span>
-                        <span className="font-bold text-slate-900">{formatINR(s.revenue_paise)}</span>
-                      </div>
-                    ))}
-                  </div>
-                )}
+            <>
+              {/* Summary KPIs */}
+              <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+                <div className="bg-white p-4 rounded-2xl border border-slate-200">
+                  <p className="text-xs text-slate-500">Total Sales ({report.summary.bills} bills)</p>
+                  <p className="text-lg font-bold text-slate-900 mt-1">{formatINR(report.summary.revenue_paise)}</p>
+                </div>
+                <div className="bg-white p-4 rounded-2xl border border-slate-200">
+                  <p className="text-xs text-slate-500">Product Cost (COGS)</p>
+                  <p className="text-lg font-bold text-slate-700 mt-1">{formatINR(report.summary.cogs_paise)}</p>
+                </div>
+                <div className="bg-white p-4 rounded-2xl border border-slate-200">
+                  <p className="text-xs text-slate-500">Gross Profit</p>
+                  <p className="text-lg font-bold text-sky-700 mt-1">{formatINR(report.summary.gross_profit_paise)}</p>
+                </div>
+                <div className="bg-white p-4 rounded-2xl border border-slate-200">
+                  <p className="text-xs text-slate-500">Operating Expenses</p>
+                  <p className="text-lg font-bold text-rose-700 mt-1">{formatINR(report.summary.operating_expenses_paise)}</p>
+                </div>
+                <div className="bg-emerald-50 p-4 rounded-2xl border border-emerald-200">
+                  <p className="text-xs text-emerald-800 font-medium">Net Profit</p>
+                  <p className="text-lg font-bold text-emerald-900 mt-1">{formatINR(report.summary.net_profit_paise)}</p>
+                </div>
               </div>
 
-              {/* Product Revenue */}
-              <div className="bg-white rounded-2xl border border-slate-200 p-5">
-                <h3 className="font-bold text-slate-900 text-sm mb-3">Top Stationery Products</h3>
-                {report.byProduct.length === 0 ? (
-                  <p className="text-xs text-slate-500">No product sales in this period.</p>
-                ) : (
-                  <div className="space-y-2">
-                    {report.byProduct.map((p) => (
-                      <div key={p.item_name} className="flex justify-between text-xs py-1.5 border-b border-slate-100">
-                        <span className="font-medium text-slate-800">{p.item_name} ({p.total_qty})</span>
-                        <span className="font-bold text-slate-900">{formatINR(p.revenue_paise)}</span>
-                      </div>
-                    ))}
-                  </div>
-                )}
+              {/* Daily Sales & Profit Table */}
+              <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
+                <div className="px-5 py-3.5 border-b border-slate-100">
+                  <h3 className="font-bold text-slate-900 text-sm">Daily Sales & Profit Breakdown</h3>
+                </div>
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-50 border-b border-slate-200 uppercase text-slate-500">
+                    <tr>
+                      <th className="px-4 py-2.5 font-semibold">Date</th>
+                      <th className="px-4 py-2.5 font-semibold text-right">Bills</th>
+                      <th className="px-4 py-2.5 font-semibold text-right">Sales</th>
+                      <th className="px-4 py-2.5 font-semibold text-right">COGS</th>
+                      <th className="px-4 py-2.5 font-semibold text-right">Gross Profit</th>
+                      <th className="px-4 py-2.5 font-semibold text-right">Op. Expenses</th>
+                      <th className="px-4 py-2.5 font-semibold text-right">Net Profit</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {report.daily.length === 0 ? (
+                      <tr>
+                        <td colSpan={7} className="px-4 py-8 text-center text-slate-500">
+                          No sales in this date range.
+                        </td>
+                      </tr>
+                    ) : (
+                      report.daily.map((d) => (
+                        <tr key={d.date} className="hover:bg-slate-50">
+                          <td className="px-4 py-2.5 font-medium text-slate-900">{d.date}</td>
+                          <td className="px-4 py-2.5 text-right">{d.bills}</td>
+                          <td className="px-4 py-2.5 text-right font-semibold">{formatINR(d.revenue_paise)}</td>
+                          <td className="px-4 py-2.5 text-right text-slate-600">{formatINR(d.cogs_paise)}</td>
+                          <td className="px-4 py-2.5 text-right text-sky-700 font-medium">{formatINR(d.gross_profit_paise)}</td>
+                          <td className="px-4 py-2.5 text-right text-rose-600">{formatINR(d.operating_expenses_paise)}</td>
+                          <td className="px-4 py-2.5 text-right font-bold text-emerald-700">{formatINR(d.net_profit_paise)}</td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
               </div>
 
-              {/* Daily Sales */}
-              <div className="bg-white rounded-2xl border border-slate-200 p-5">
-                <h3 className="font-bold text-slate-900 text-sm mb-3">Daily Sales Breakdown</h3>
-                {report.daily.length === 0 ? (
-                  <p className="text-xs text-slate-500">No sales in this period.</p>
-                ) : (
-                  <div className="space-y-2">
-                    {report.daily.map((d) => (
-                      <div key={d.date} className="flex justify-between text-xs py-1.5 border-b border-slate-100">
-                        <span className="font-medium text-slate-800">{d.date} ({d.bills} bills)</span>
-                        <span className="font-bold text-slate-900">{formatINR(d.revenue_paise)}</span>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                {/* Service Revenue */}
+                <div className="bg-white rounded-2xl border border-slate-200 p-5">
+                  <h3 className="font-bold text-slate-900 text-sm mb-3">Printing & Binding Revenue</h3>
+                  {report.byService.length === 0 ? (
+                    <p className="text-xs text-slate-500">No service sales in this period.</p>
+                  ) : (
+                    <div className="space-y-2">
+                      {report.byService.map((s) => (
+                        <div key={s.item_name} className="flex justify-between text-xs py-1.5 border-b border-slate-100">
+                          <span className="font-medium text-slate-800">{s.item_name} ({s.total_qty})</span>
+                          <span className="font-bold text-slate-900">{formatINR(s.revenue_paise)}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
 
-              {/* Expenses by Category */}
-              <div className="bg-white rounded-2xl border border-slate-200 p-5">
-                <h3 className="font-bold text-slate-900 text-sm mb-3">Expenses by Category</h3>
-                {report.expensesByCategory.length === 0 ? (
-                  <p className="text-xs text-slate-500">No expenses in this period.</p>
-                ) : (
-                  <div className="space-y-2">
-                    {report.expensesByCategory.map((e) => (
-                      <div key={e.category} className="flex justify-between text-xs py-1.5 border-b border-slate-100">
-                        <span className="font-medium uppercase text-slate-700">{e.category.replace('_', ' ')} ({e.count})</span>
-                        <span className="font-bold text-rose-700">{formatINR(e.total_paise)}</span>
-                      </div>
-                    ))}
-                  </div>
-                )}
+                {/* Product Revenue & Profit */}
+                <div className="bg-white rounded-2xl border border-slate-200 p-5">
+                  <h3 className="font-bold text-slate-900 text-sm mb-3">Product Sales & Profit</h3>
+                  {report.byProduct.length === 0 ? (
+                    <p className="text-xs text-slate-500">No product sales in this period.</p>
+                  ) : (
+                    <div className="space-y-2">
+                      {report.byProduct.map((p) => (
+                        <div key={p.item_name} className="flex justify-between text-xs py-1.5 border-b border-slate-100">
+                          <span className="font-medium text-slate-800">{p.item_name} ({p.total_qty})</span>
+                          <span className="text-right">
+                            <span className="font-bold text-slate-900">{formatINR(p.revenue_paise)}</span>
+                            <span className="ml-2 text-emerald-700 font-semibold">(+{formatINR(p.profit_paise)})</span>
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
               </div>
-            </div>
+            </>
           )}
         </div>
       )}

@@ -136,9 +136,9 @@ export default function DashboardPage({ onNavigate, onViewReceipt }) {
         <>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
             <KpiCard
-              title="Today's Revenue"
+              title="Today's Sales & Profit"
               value={formatINR(data.today.revenue_paise)}
-              sub={`${data.today.bill_count} bills today`}
+              sub={`${data.today.bill_count} bills • Net Profit ${formatINR(data.today.net_profit_paise)}`}
               icon={IndianRupee}
               accent="bg-emerald-50 text-emerald-600"
             />
@@ -150,9 +150,9 @@ export default function DashboardPage({ onNavigate, onViewReceipt }) {
               accent="bg-sky-50 text-sky-600"
             />
             <KpiCard
-              title="Period Profit (Est.)"
-              value={formatINR(data.selectedRange.estimated_profit_paise)}
-              sub={`Rev ${formatINR(data.selectedRange.revenue_paise)} − Exp ${formatINR(data.selectedRange.expenses_paise)}`}
+              title="Period Net Profit"
+              value={formatINR(data.selectedRange.net_profit_paise)}
+              sub={`Gross ${formatINR(data.selectedRange.gross_profit_paise)} − OpEx ${formatINR(data.selectedRange.operating_expenses_paise)}`}
               icon={Wallet}
               accent="bg-indigo-50 text-indigo-600"
             />

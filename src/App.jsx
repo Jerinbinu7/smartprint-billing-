@@ -9,6 +9,8 @@ import {
   BarChart3,
   Settings,
   Printer,
+  FileUp,
+  GraduationCap,
   Menu,
   X,
 } from 'lucide-react';
@@ -20,16 +22,21 @@ import InventoryPage from './components/InventoryPage.jsx';
 import InvoicesPage from './components/InvoicesPage.jsx';
 import ExpensesReportsPage from './components/ExpensesReportsPage.jsx';
 import SettingsPage from './components/SettingsPage.jsx';
+import ServicesPriceListPage from './components/ServicesPriceListPage.jsx';
+import PrintOrdersPage from './components/PrintOrdersPage.jsx';
+import StudentPrintPortal from './components/StudentPrintPortal.jsx';
 import ReceiptModal from './components/ReceiptModal.jsx';
 
 const NAV_ITEMS = [
   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { id: 'pos', label: 'POS & Quick Bill', icon: ShoppingBag },
-  { id: 'products', label: 'Products', icon: Package },
+  { id: 'print_orders', label: 'Print Orders', icon: FileUp },
+  { id: 'services', label: 'Printing & Prices', icon: Printer },
+  { id: 'products', label: 'Products & Bulk Add', icon: Package },
   { id: 'inventory', label: 'Inventory & Stock', icon: Boxes },
   { id: 'invoices', label: 'Invoices & Bills', icon: Receipt },
   { id: 'expenses', label: 'Expenses', icon: Wallet },
-  { id: 'reports', label: 'Reports', icon: BarChart3 },
+  { id: 'reports', label: 'Profit & Reports', icon: BarChart3 },
   { id: 'settings', label: 'Settings', icon: Settings },
 ];
 
@@ -44,12 +51,42 @@ export default function App() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [settings, setSettings] = useState({});
   const [receiptData, setReceiptData] = useState(null);
+  const [queuedCount, setQueuedCount] = useState(0);
+  const [isStudentPortal, setIsStudentPortal] = useState(() => {
+    const path = window.location.pathname.toLowerCase();
+    const params = new URLSearchParams(window.location.search);
+    return path === '/student' || path === '/print' || params.get('portal') === 'student';
+  });
 
   useEffect(() => {
+    if (isStudentPortal) return;
     apiFetch('/settings')
       .then((res) => setSettings(res.settings || {}))
       .catch(() => {});
-  }, []);
+
+    const fetchCounts = () => {
+      apiFetch('/print-orders?limit=1')
+        .then((res) => setQueuedCount((res.counts?.queued || 0) + (res.counts?.printing || 0)))
+        .catch(() => {});
+    };
+    fetchCounts();
+    const timer = setInterval(fetchCounts, 20000);
+    return () => clearInterval(timer);
+  }, [isStudentPortal]);
+
+  function openStudentPortal() {
+    window.history.pushState({}, '', '/student');
+    setIsStudentPortal(true);
+  }
+
+  function backToShop() {
+    window.history.pushState({}, '', '/');
+    setIsStudentPortal(false);
+  }
+
+  if (isStudentPortal) {
+    return <StudentPrintPortal onBackToShop={backToShop} />;
+  }
 
   async function openReceiptById(saleId) {
     const res = await apiFetch(`/sales/${saleId}`);
@@ -100,13 +137,25 @@ export default function App() {
                 }`}
               >
                 <Icon className="w-4 h-4" />
-                {item.label}
+                <span className="flex-1 text-left">{item.label}</span>
+                {item.id === 'print_orders' && queuedCount > 0 && (
+                  <span className="px-1.5 py-0.5 text-[10px] font-bold rounded-full bg-amber-500 text-slate-950">
+                    {queuedCount}
+                  </span>
+                )}
               </button>
             );
           })}
         </nav>
 
-        <div className="p-4 border-t border-slate-800 flex items-center justify-between">
+        <div className="p-4 border-t border-slate-800 space-y-2.5">
+          <button
+            onClick={openStudentPortal}
+            className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-sky-300 text-xs font-semibold cursor-pointer transition"
+          >
+            <GraduationCap className="w-4 h-4" />
+            Student Print Portal
+          </button>
           <div className="min-w-0">
             <p className="text-xs font-semibold text-white truncate">{user.name}</p>
             <p className="text-[11px] text-slate-400 uppercase">{user.role}</p>
@@ -133,6 +182,14 @@ export default function App() {
         {activeTab === 'pos' && (
           <PosPage onSaleCompleted={(sale, items) => setReceiptData({ sale, items })} />
         )}
+        {activeTab === 'print_orders' && (
+          <PrintOrdersPage
+            onViewReceipt={openReceiptById}
+            onOpenStudentPortal={openStudentPortal}
+            onCountsChange={(c) => setQueuedCount((c?.queued || 0) + (c?.printing || 0))}
+          />
+        )}
+        {activeTab === 'services' && <ServicesPriceListPage />}
         {activeTab === 'products' && <ProductsPage user={user} />}
         {activeTab === 'inventory' && <InventoryPage user={user} />}
         {activeTab === 'invoices' && (
