@@ -23,11 +23,13 @@ app.use(express.json({ limit: '2mb' }));
 app.get('/api/v1/health', async (_req, res) => {
   let dbStatus = 'ok';
   let dbError = null;
+  let dbCode = null;
   try {
     await initDatabase();
   } catch (err) {
     dbStatus = 'error';
     dbError = err.message || String(err);
+    dbCode = err.code || null;
   }
   const rawUrl = (process.env.TURSO_DATABASE_URL || '').trim().replace(/^['"]+|['"]+$/g, '');
   let tursoHost = null;
@@ -46,6 +48,7 @@ app.get('/api/v1/health', async (_req, res) => {
     tursoHost,
     hasAuthToken: Boolean(process.env.TURSO_AUTH_TOKEN),
     uploads: process.env.BLOB_READ_WRITE_TOKEN ? 'vercel-blob' : 'local-disk',
+    dbCode,
     dbError,
   });
 });
