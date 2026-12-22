@@ -163,7 +163,7 @@ router.post('/public/upload-inspect', (req, res) => {
     }
     try {
       const ext = path.extname(req.file.originalname || '').toLowerCase();
-      const buf = useVercelBlob ? req.file.buffer : fs.readFileSync(req.file.path);
+      const buf = req.file.buffer || fs.readFileSync(req.file.path);
       const detectedPages = ext === '.pdf' ? detectPdfPagesFromBuffer(buf) : 1;
 
       let storedFilename = req.file.filename;
