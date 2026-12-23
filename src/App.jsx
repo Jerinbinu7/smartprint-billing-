@@ -85,7 +85,7 @@ export default function App() {
   }
 
   if (isStudentPortal) {
-    return <StudentPrintPortal onBackToShop={backToShop} />;
+    return <StudentPrintPortal />;
   }
 
   async function openReceiptById(saleId) {
